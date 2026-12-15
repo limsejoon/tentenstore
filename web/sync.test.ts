@@ -51,3 +51,35 @@ test("AI Studio rehearsal alias supports compact fresh executions", async () => 
   assert.equal(data.run.status.replay, false);
   assert.equal(data.run.results[0].months, undefined);
 });
+
+test("cafe survival comes from the 36-month engine; other categories stay [assumed]", async () => {
+  const { resolveSurvival, summarizeBackendRun } = await import("./client/engine/backendSync.js");
+  const summary = summarizeBackendRun(await (await fetch(base + "/api/summary")).json());
+  const cafe = { id: "coffee", survivedCount: 8420, scenarioTotal: 10000 };
+  const bakery = { id: "bakery", survivedCount: 8640, scenarioTotal: 10000 };
+
+  assert.deepEqual(resolveSurvival(cafe, null), { survived: 8420, total: 10000, source: "assumed" });
+  assert.deepEqual(resolveSurvival(cafe, summary), {
+    survived: summary.survived,
+    total: summary.total,
+    source: "computed",
+  });
+  assert.equal(resolveSurvival(bakery, summary).source, "assumed");
+});
+
+test("runs without GEMINI_API_KEY report Gemini as offline", async () => {
+  const saved = process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  try {
+    const res = await fetch(base + "/api/rehearse?summary=1", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: 1000 }),
+    });
+    const body = (await res.json()) as { run: { gemini: { mode: string; keyConfigured: boolean } } };
+    assert.equal(body.run.gemini.mode, "offline");
+    assert.equal(body.run.gemini.keyConfigured, false);
+  } finally {
+    if (saved !== undefined) process.env.GEMINI_API_KEY = saved;
+  }
+});

@@ -352,6 +352,19 @@ export function validateAdversarialShocks(
   const acceptedShocks: Shock[] = [];
   for (let i = 0; i < shocks.length; i++) {
     const s = shocks[i];
+    if (
+      !s ||
+      !Number.isFinite(Number(s.startMonth)) ||
+      !Number.isFinite(Number(s.durationMonths)) ||
+      !Number.isFinite(Number(s.magnitude))
+    ) {
+      rejectedPatches.push({
+        patchIndex: patches.length + i,
+        reason: "INVALID_SHOCK_NUMBERS: startMonth, durationMonths and magnitude must be numbers",
+        path: "/shocks",
+      });
+      continue;
+    }
     if (!validKinds.has(s.kind)) {
       rejectedPatches.push({
         patchIndex: patches.length + i,
@@ -362,8 +375,8 @@ export function validateAdversarialShocks(
     }
     acceptedShocks.push({
       ...s,
-      startMonth: Math.min(36, Math.max(1, Math.round(s.startMonth))),
-      durationMonths: Math.min(36, Math.max(1, Math.round(s.durationMonths))),
+      startMonth: Math.min(36, Math.max(1, Math.round(Number(s.startMonth)))),
+      durationMonths: Math.min(36, Math.max(1, Math.round(Number(s.durationMonths)))),
       magnitude: Math.min(0.60, Math.max(0.01, Number(s.magnitude))),
     });
   }

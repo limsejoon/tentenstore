@@ -18,6 +18,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { resolve } from "node:path";
+import { resolveGeminiModel } from "../loop/geminiClient.js";
 import {
   DEFAULT_BASE_STORE_DESIGN,
   DEFAULT_CONSTRAINTS,
@@ -49,6 +50,19 @@ export interface ApiRunEnvelope {
     asOf: string;
   };
   peakQueueSim: PeakQueueSimSummary;
+  gemini: GeminiRunInfo;
+}
+
+/**
+ * How the Store Designer and Bankruptcy Designer ran for this envelope:
+ * "live" (every call answered by Gemini), "fallback" (live was attempted but at
+ * least one call failed and used the deterministic proposals), or "offline"
+ * (no key, or a cached/replay run that never calls Gemini).
+ */
+export interface GeminiRunInfo {
+  mode: "live" | "fallback" | "offline";
+  model: string;
+  keyConfigured: boolean;
 }
 
 export interface AppServerOptions {
@@ -104,10 +118,14 @@ async function buildRunEnvelope(
   const seoul = loadSeoulMarketData();
   const isReplay = rawOnsite.replay ?? false;
 
+  // Fresh runs call Gemini when a key is configured; replays and the cached
+  // default envelope stay offline so page loads never spend tokens.
+  const keyConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
+  const offline = isReplay || !keyConfigured;
   const run = await runFullAdversarialLoop({
     onsite: rawOnsite,
     referenceOffsetPp: rawOnsite.referenceOffsetPp ?? 0,
-    offline: true,
+    offline,
     persistToDisk: options.persistToDisk ?? true,
   });
 
@@ -146,6 +164,15 @@ async function buildRunEnvelope(
           : "2021Q1-2026Q2",
     },
     peakQueueSim: computePeakQueueMiniSim(leaderDesign),
+    gemini: {
+      mode: offline
+        ? "offline"
+        : run.status.tokens.some((t) => t.call.endsWith(":fallback"))
+          ? "fallback"
+          : "live",
+      model: resolveGeminiModel(),
+      keyConfigured,
+    },
   };
 
   runStore.set(run.runId, envelope);
@@ -285,6 +312,7 @@ function compactEnvelope(envelope: ApiRunEnvelope) {
       mode: envelope.run.mode,
       modeLabel: envelope.run.modeLabel,
       status: envelope.run.status,
+      gemini: envelope.gemini,
       results: envelope.run.results.map(({ constraintsOk, deathMonth, survivedMonths }) =>
         ({ constraintsOk, deathMonth, survivedMonths })),
     },
@@ -506,17 +534,29 @@ export function createAppServer(options: AppServerOptions = {}): Server {
 }
 
 // Start server when run directly via `tsx web/server.ts` or `node dist/web/server.js`
+const entryPath = process.argv[1]?.replace(/\\/g, "/");
 const isMainModule =
-  process.argv[1] &&
-  (process.argv[1].endsWith("web/server.ts") ||
-    process.argv[1].endsWith("web/server.js"));
+  entryPath &&
+  (entryPath.endsWith("web/server.ts") || entryPath.endsWith("web/server.js"));
 
 if (isMainModule) {
+  // Local dev: read GEMINI_API_KEY / GEMINI_MODEL from .env when present.
+  // Cloud Run passes them as real environment variables instead.
+  try {
+    process.loadEnvFile();
+  } catch {
+    // no .env file
+  }
   const port = Number(process.env.PORT ?? 8080);
   const srv = createAppServer();
   srv.listen(port, "0.0.0.0", () => {
     console.log(
       `[Ten Thousand Stores · 만 개의 가게] Server listening on http://localhost:${port} (default mode: 10,000 = 500 AI design families x 20 variations)`
+    );
+    console.log(
+      process.env.GEMINI_API_KEY?.trim()
+        ? `[gemini] key configured; fresh runs call ${resolveGeminiModel()}`
+        : "[gemini] no GEMINI_API_KEY; designers use deterministic offline proposals"
     );
   });
 }

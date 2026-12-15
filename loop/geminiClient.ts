@@ -63,8 +63,27 @@ export function verifyOutboundUrlAllowed(urlStr: string): {
   }
 }
 
+/** Model used for live calls: GEMINI_MODEL from the environment, else gemini-3.5-flash. */
+export function resolveGeminiModel(): string {
+  return process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash";
+}
+
+/**
+ * Gemini sometimes wraps a requested JSON array in an object ({"bundles": [...]}).
+ * Return the array itself, or the first array-valued property of an object.
+ */
+export function unwrapJsonArray<T>(data: unknown): T[] | null {
+  if (Array.isArray(data)) return data as T[];
+  if (data && typeof data === "object") {
+    for (const value of Object.values(data as Record<string, unknown>)) {
+      if (Array.isArray(value)) return value as T[];
+    }
+  }
+  return null;
+}
+
 export interface GeminiJsonRequest<T> {
-  model?: "gemini-2.5-flash" | "gemini-2.5-pro";
+  model?: string;
   callName: string;
   prompt: string;
   fallbackGenerator: () => T;
@@ -84,7 +103,7 @@ export interface GeminiJsonResponse<T> {
 export async function callGeminiStructured<T>(
   req: GeminiJsonRequest<T>
 ): Promise<GeminiJsonResponse<T>> {
-  const model = req.model ?? "gemini-2.5-flash";
+  const model = req.model ?? resolveGeminiModel();
   const apiKey = process.env.GEMINI_API_KEY?.trim();
 
   // Verify outbound endpoint against AT-11 allowlist before any network call
@@ -122,6 +141,8 @@ export async function callGeminiStructured<T>(
       config: {
         responseMimeType: "application/json",
         temperature: 0.2,
+        // Give up on one call after 120 s and use the deterministic fallback.
+        httpOptions: { timeout: 120_000 },
       },
     });
 
@@ -144,8 +165,13 @@ export async function callGeminiStructured<T>(
       },
       liveApiUsed: true,
     };
-  } catch {
-    // Graceful fallback if network/quota fails during live demo
+  } catch (err) {
+    // Graceful fallback if network/quota fails during live demo. Log why, never the key.
+    console.warn(
+      `[gemini] ${req.callName} failed on ${model}; using deterministic fallback: ${
+        err instanceof Error ? err.message.slice(0, 300) : String(err)
+      }`
+    );
     const fallbackData = req.fallbackGenerator();
     return {
       data: fallbackData,

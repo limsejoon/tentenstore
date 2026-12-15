@@ -122,11 +122,13 @@ export async function runFullAdversarialLoop(
     ...designerOut.rejectedPatches,
   ];
 
-  for (const roundIdx of [1, 2, 3] as const) {
-    const bdOut = await proposeBankruptcyShocksForRound({
-      round: roundIdx,
-      offline,
-    });
+  // The three rounds are independent proposals, so request them together.
+  const roundOuts = await Promise.all(
+    ([1, 2, 3] as const).map((round) =>
+      proposeBankruptcyShocksForRound({ round, offline })
+    )
+  );
+  for (const bdOut of roundOuts) {
     shocksByRound.push(bdOut.shocks);
     allTokens.push(bdOut.usage);
     for (const r of bdOut.rejectedPatches) {
@@ -134,10 +136,22 @@ export async function runFullAdversarialLoop(
     }
   }
 
+  // Live Gemini proposals vary from call to call, so they are part of the run's
+  // input: two live runs with different proposals must not share a run ID.
+  // Offline and fallback proposals are deterministic and leave the hash as before.
+  const liveGeminiProposals =
+    designerOut.liveApiUsed || roundOuts.some((r) => r.liveApiUsed)
+      ? {
+          storeDesignerBundles: designerOut.liveApiUsed ? designerOut.bundles : null,
+          shocksByRound: roundOuts.map((r) => (r.liveApiUsed ? r.shocks : null)),
+        }
+      : undefined;
+
   const inputHash = sha256Canonical({
     manifestHash: seoulData.manifestHash,
     onsiteInputHash: normalized.inputHash,
     injectedBundles: extraBundles,
+    ...(liveGeminiProposals ? { liveGeminiProposals } : {}),
   }).slice(0, 16);
 
   const orchestrateOpts: OrchestrateOptions = {

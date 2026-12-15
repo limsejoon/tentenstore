@@ -11,7 +11,7 @@ import type {
   TokenUsage,
   VariantPatchBundle,
 } from "../shared/types.js";
-import { callGeminiStructured } from "./geminiClient.js";
+import { callGeminiStructured, unwrapJsonArray } from "./geminiClient.js";
 import { validateAndApplyPatchBundles } from "./validator.js";
 
 export interface StoreDesignerResult {
@@ -60,11 +60,13 @@ export async function runStoreDesigner(options: {
     "You are StoreDesigner in A Thousand Stores (Seongsu-dong cafe simulator).",
     "Propose JSON patch bundles modifying only allowed store design fields (/seats, /floorAreaM2, /deposit, /monthlyRent, /fitoutCost, /staffFte, /menuTier, /avgTicketKrw, /makeTimeSec, /openDaysPerWeek).",
     `Budget cap: ${options.constraints.budgetKrw} KRW, minimum reserve ratio: ${options.constraints.reserveRatioMin}.`,
-    `Base design: seats=${options.baseDesign.seats}, area=${options.baseDesign.floorAreaM2}m2, rent=${options.baseDesign.monthlyRent.value} KRW.`,
+    `Base design: seats=${options.baseDesign.seats}, area=${options.baseDesign.floorAreaM2}m2, rent=${options.baseDesign.monthlyRent.value} KRW, avgTicket=${options.baseDesign.avgTicketKrw} KRW, staffFte=${options.baseDesign.staffFte}, makeTimeSec=${options.baseDesign.makeTimeSec}, menuTier=${options.baseDesign.menuTier}.`,
+    "Return ONLY a JSON array of 16 distinct bundles, each a different survival strategy (lean solo bar, high-turnover takeaway, premium seated, etc.).",
+    'Bundle format: {"id":"argon-bundle-001","patches":[{"path":"/seats","op":"set","value":12,"by":"StoreDesigner"}]}.',
+    'op is one of "set", "add", "mul". value is a number. by is always "StoreDesigner". menuTier is 1, 2 or 3.',
   ].join("\n");
 
   const geminiRes = await callGeminiStructured<VariantPatchBundle[]>({
-    model: "gemini-2.5-flash",
     callName: "StoreDesigner.proposePatchBundles",
     prompt,
     offline: options.offline ?? true,
@@ -72,7 +74,8 @@ export async function runStoreDesigner(options: {
   });
 
   const allBundles = [
-    ...(Array.isArray(geminiRes.data) ? geminiRes.data : buildDefaultPatchBundles(options.baseDesign, 16)),
+    ...(unwrapJsonArray<VariantPatchBundle>(geminiRes.data) ??
+      buildDefaultPatchBundles(options.baseDesign, 16)),
     ...(options.injectedBundles ?? []),
   ];
 

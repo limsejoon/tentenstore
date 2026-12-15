@@ -112,3 +112,19 @@ describe("Lane A2 — Data Loaders, Validator, Store/Bankruptcy Designers & Secu
     assert.ok(Boolean(lastRound?.stopReason));
   });
 });
+
+it("Gemini array responses are unwrapped from objects; bad shocks are rejected, not NaN", async () => {
+  const { unwrapJsonArray } = await import("./geminiClient.js");
+  const { validateAdversarialShocks } = await import("./validator.js");
+  assert.deepEqual(unwrapJsonArray([1, 2]), [1, 2]);
+  assert.deepEqual(unwrapJsonArray({ bundles: [{ id: "a" }] }), [{ id: "a" }]);
+  assert.equal(unwrapJsonArray({ note: "no array" }), null);
+  assert.equal(unwrapJsonArray("text"), null);
+
+  const out = validateAdversarialShocks([
+    { kind: "offseason", startMonth: 2, durationMonths: 3, magnitude: 0.2 },
+    { kind: "offseason", startMonth: 2, durationMonths: 3, magnitude: "lots" as unknown as number },
+  ]);
+  assert.equal(out.acceptedShocks.length, 1);
+  assert.match(out.rejectedPatches[0].reason, /INVALID_SHOCK_NUMBERS/);
+});

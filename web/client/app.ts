@@ -29,7 +29,20 @@ import {
   type WaferFilterMode,
   type WaferViewMode,
 } from "./engine/tenKMatrixEngine.ts";
-import { summarizeBackendRun } from "./engine/backendSync.ts";
+import {
+  resolveSurvival,
+  summarizeBackendRun,
+  type BackendRunSummary,
+} from "./engine/backendSync.ts";
+
+// Latest 36-month engine result from the server. The engine models the cafe
+// category only; other categories keep their illustrative [assumed] figure.
+let engineSummary: BackendRunSummary | null = null;
+let onEngineSummaryChanged: (() => void) | null = null;
+
+function survivalOf(cat: StartupCategory) {
+  return resolveSurvival(cat, engineSummary);
+}
 import { spatialMetricSummary, spatialWaitDelta } from "./engine/spatialTelemetry.ts";
 
 declare global {
@@ -776,17 +789,17 @@ function mountShell(): void {
               </div>
               <div class="tenk-kpi-card">
                 <span>Proposed Layout Survival</span>
-                <strong class="tabular orange" id="tenKKpiProp">8,420 Stores (84.2%)</strong>
+                <strong class="tabular orange" id="tenKKpiProp">—</strong>
                 <small id="tenKKpiPropSub">Passed Wait &lt; 60s &amp; Corridor Clearance</small>
               </div>
               <div class="tenk-kpi-card">
                 <span>Baseline Choke Survival</span>
-                <strong class="tabular" id="tenKKpiBase">3,140 Stores (31.4%)</strong>
-                <small>6,860 Stores Collapsed by Entry Bottleneck</small>
+                <strong class="tabular" id="tenKKpiBase">—</strong>
+                <small>Spatial preview: collapsed by entry bottleneck</small>
               </div>
               <div class="tenk-kpi-card">
                 <span>Stores Rescued by Layout</span>
-                <strong class="tabular orange" id="tenKKpiRescued">+5,280 Stores Saved</strong>
+                <strong class="tabular orange" id="tenKKpiRescued">—</strong>
                 <small>Reversed from Bankruptcy / Gridlock to Profit</small>
               </div>
             </div>
@@ -887,7 +900,7 @@ function mountShell(): void {
               <div class="rea-evidence-box">
                 <div class="rea-evidence-head">
                   <span class="rea-badge-dark" id="districtBadgeTitle">📍 Seongsu Yeonmujang-gil District</span>
-                  <span class="tabular rea-survival-pill" id="heroScenarioTotal">8,420 / 10,000 Store Scenarios Survived</span>
+                  <span class="tabular rea-survival-pill" id="heroScenarioTotal">Loading 36-month engine…</span>
                 </div>
                 <div class="rea-evidence-grid">
                   <div class="rea-ev-item">
@@ -1516,9 +1529,9 @@ function initStudio(): void {
             ? `SWEEPING ${stats.executedCount.toLocaleString("en-US")} / 10,000`
             : `10,000 / 10,000 PARALLEL RUNS`;
         $("tenKKpiExec").textContent = `${stats.executedCount.toLocaleString("en-US")} / 10,000`;
-        $("tenKKpiProp").textContent = `${stats.propSurvived.toLocaleString("en-US")} Stores (${(stats.propSurvived / 100).toFixed(1)}%)`;
-        $("tenKKpiBase").textContent = `${stats.baseSurvived.toLocaleString("en-US")} Stores (${(stats.baseSurvived / 100).toFixed(1)}%)`;
-        $("tenKKpiRescued").textContent = `+${stats.rescuedCount.toLocaleString("en-US")} Stores Saved`;
+        $("tenKKpiProp").textContent = `${stats.propSurvived.toLocaleString("en-US")} Stores (${(stats.propSurvived / 100).toFixed(1)}%) [assumed]`;
+        $("tenKKpiBase").textContent = `${stats.baseSurvived.toLocaleString("en-US")} Stores (${(stats.baseSurvived / 100).toFixed(1)}%) [assumed]`;
+        $("tenKKpiRescued").textContent = `+${stats.rescuedCount.toLocaleString("en-US")} Stores Saved [assumed]`;
 
         $("inspRunTitle").textContent = `STORE RUN #${padRun} / 10,000`;
         $("inspFamilySub").textContent = `AI Design Family #${padFam} · Variant #${padVar} · R${cell.row + 1}:C${cell.col + 1}`;
@@ -1738,7 +1751,7 @@ function initStudio(): void {
             ${isBest ? `<span class="rea-best-tag">TOP PICK</span>` : ""}
           </div>
           <div class="rea-cat-meta tabular">
-            CAPEX ${formatShortWon(totalSetup)} · Survived ${c.survivedCount.toLocaleString("en-US")}/10,000
+            CAPEX ${formatShortWon(totalSetup)} · Survived ${survivalOf(c).survived.toLocaleString("en-US")}/${survivalOf(c).total.toLocaleString("en-US")} [${survivalOf(c).source}]
           </div>
         </button>
       `;
@@ -1882,7 +1895,8 @@ function initStudio(): void {
     }₩${netProfitManWon.toLocaleString("en-US")}M / mo`;
     $("evTargetPersona").textContent = `Est. Rev ₩${monthlyRevManWon.toLocaleString("en-US")}M · Avg Ticket ₩${cat.avgTicketWon.toLocaleString("en-US")}`;
 
-    $("heroScenarioTotal").textContent = `${cat.survivedCount.toLocaleString("en-US")} / 10,000 Stores Survived`;
+    const heroSurvival = survivalOf(cat);
+    $("heroScenarioTotal").textContent = `${heroSurvival.survived.toLocaleString("en-US")} / ${heroSurvival.total.toLocaleString("en-US")} Stores Survived [${heroSurvival.source}]`;
     $("activeCategoryHeading").textContent = `${cat.icon} ${cat.title} — 10,000-Store Scenarios & Spatial Rehearsal`;
     $("proposedWorldTitle").textContent = `Proposed Floorplan (${des.name})`;
     $("layoutRuleText").textContent = cat.layoutRuleNote;
@@ -2070,8 +2084,8 @@ function initStudio(): void {
         scenarioName: activeScn.title,
         scenarioClusterCount:
           Number(activeScn.countLabel.replace(/[^0-9]/g, "")) || 1000,
-        survivedCount: cat.survivedCount,
-        scenarioTotal: cat.scenarioTotal,
+        survivedCount: survivalOf(cat).survived,
+        scenarioTotal: survivalOf(cat).total,
         selectedObjectId: state.selected,
         orderStaff: state.orderStaff,
         pickupStaff: state.threeMode === "baseline" ? 1 : state.pickupStaff,
@@ -2167,7 +2181,7 @@ function initStudio(): void {
 
       // Render D3.js 10,000-Store Monte Carlo Distribution Matrix in Hero
       const cat = getActiveCategory();
-      const survRatio = cat.survivedCount / 10000;
+      const survRatio = survivalOf(cat).survived / survivalOf(cat).total;
       const tenKClusters: TenKClusterItem[] = [
         {
           id: "both",
@@ -2250,8 +2264,8 @@ function initStudio(): void {
             activeScenario: state.preset,
             baseWaitSec: baseWaitVal,
             propWaitSec: propWaitVal,
-            baseSurvivedTotal: Math.round(cat.survivedCount * 0.37),
-            propSurvivedTotal: cat.survivedCount,
+            baseSurvivedTotal: Math.round(survivalOf(cat).survived * 0.37),
+            propSurvivedTotal: survivalOf(cat).survived,
             scenarios: tenKClusters.map((c) => ({
               id: c.id as Exclude<PresetKind, "custom">,
               code: c.code,
@@ -3615,6 +3629,12 @@ function initStudio(): void {
     drawBlueprintCanvas();
   }).observe(document.querySelector(".rea-main-col")!);
 
+  onEngineSummaryChanged = () => {
+    renderCategoryCards();
+    syncControls();
+    recompute();
+  };
+
   recompute();
   syncControls();
   drawBlueprintCanvas();
@@ -3641,10 +3661,13 @@ async function syncWithBackendEngine(rerun = false): Promise<void> {
       headers: rerun ? { "Content-Type": "application/json" } : undefined,
       body: rerun ? JSON.stringify({ mode: 10000 }) : undefined,
       cache: "no-store",
-      signal: AbortSignal.timeout(30000),
+      // A fresh run may wait on Gemini (up to ~2 min per call); a cached summary is instant.
+      signal: AbortSignal.timeout(rerun ? 300000 : 30000),
     });
     if (!res.ok) throw new Error("Engine returned HTTP " + res.status);
     const summary = summarizeBackendRun(await res.json());
+    engineSummary = summary;
+    onEngineSummaryChanged?.();
     if (status) {
       status.textContent = `36-month engine [computed · ${
         summary.replay ? "cached replay" : "fresh run"
@@ -3652,6 +3675,16 @@ async function syncWithBackendEngine(rerun = false): Promise<void> {
         "en-US"
       )} / ${summary.total.toLocaleString("en-US")} completed scenarios · ${
         summary.runId
+      }${
+        summary.gemini
+          ? ` · Gemini ${
+              summary.gemini.mode === "live"
+                ? `live (${summary.gemini.model})`
+                : summary.gemini.mode === "fallback"
+                  ? `failed → offline proposals (${summary.gemini.model})`
+                  : "offline"
+            }`
+          : ""
       }`;
     }
   } catch {

@@ -3,7 +3,7 @@
 // never touching StoreDesign or Oracle paths (AT-10, AT-13).
 
 import type { Patch, Shock, TokenUsage } from "../shared/types.js";
-import { callGeminiStructured } from "./geminiClient.js";
+import { callGeminiStructured, unwrapJsonArray } from "./geminiClient.js";
 import { validateAdversarialShocks } from "./validator.js";
 
 export interface BankruptcyRoundProposal {
@@ -11,6 +11,8 @@ export interface BankruptcyRoundProposal {
   shocks: Shock[];
   rejectedPatches: { patchIndex: number; reason: string; path: string }[];
   usage: TokenUsage;
+  /** True when Gemini answered this round (not offline, not fallback). */
+  liveApiUsed: boolean;
 }
 
 const DEFAULT_ROUND_SHOCKS: Record<1 | 2 | 3, Shock[]> = {
@@ -80,19 +82,21 @@ export async function proposeBankruptcyShocksForRound(options: {
     `You are BankruptcyDesigner in A Thousand Stores (Round ${options.round} of 3).`,
     "Propose realistic external shocks for Seongsu-dong cafes (/shocks only; never modify store design or oracle rules).",
     options.survivorSummary ?? "Target remaining non-dominated surviving cafe designs.",
+    "Return ONLY a JSON array of 2 or 3 shocks over a 36-month horizon.",
+    'Shock format: {"id":"adv-r1-x","kind":"offseason","startMonth":2,"durationMonths":3,"magnitude":0.18,"note":"short reason"}.',
+    "kind is one of: offseason, franchise_entry, rate_hike, fitout_delay, make_time_drift, rent_increase, demand_drop, staffLoss, supplyCostUp, closureWeek.",
+    "startMonth 1-36, durationMonths 1-36, magnitude between 0.01 and 0.6.",
   ].join("\n");
 
   const geminiRes = await callGeminiStructured<Shock[]>({
-    model: "gemini-2.5-flash",
     callName: `BankruptcyDesigner.proposeShocks.r${options.round}`,
     prompt,
     offline: options.offline ?? true,
     fallbackGenerator: () => DEFAULT_ROUND_SHOCKS[options.round],
   });
 
-  const proposed = Array.isArray(geminiRes.data)
-    ? geminiRes.data
-    : DEFAULT_ROUND_SHOCKS[options.round];
+  const proposed =
+    unwrapJsonArray<Shock>(geminiRes.data) ?? DEFAULT_ROUND_SHOCKS[options.round];
 
   const validated = validateAdversarialShocks(
     proposed,
@@ -107,5 +111,6 @@ export async function proposeBankruptcyShocksForRound(options: {
         : DEFAULT_ROUND_SHOCKS[options.round],
     rejectedPatches: validated.rejectedPatches,
     usage: geminiRes.usage,
+    liveApiUsed: geminiRes.liveApiUsed,
   };
 }
